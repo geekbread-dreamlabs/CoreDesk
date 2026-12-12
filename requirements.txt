@@ -1,0 +1,7 @@
+customtkinter
+rapidfuzz
+pycaw
+comtypes
+keyboard
+pystray
+pillow
