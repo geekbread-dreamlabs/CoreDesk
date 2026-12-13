@@ -1,4 +1,5 @@
 import os
+import sys
 import re
 import json
 import string
@@ -18,7 +19,12 @@ from rapidfuzz import process, fuzz
 ctk.set_appearance_mode("dark")
 
 CACHE_FILE = "index_cache.json"
-APP_NAME = "CoreDesk" # Впиши сюда любое своё название
+APP_NAME = "CoreDesk v1.2.0" # Впиши сюда любое своё название
+def resource_path(relative_path):
+    """Находит путь к иконкам и при запуске .py, и внутри собранного .exe"""
+    base_path = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+    return os.path.join(base_path, relative_path)
+
 
 # Строгая темная палитра (Windows 11 Dark / Graphite)
 THEME = {
@@ -236,6 +242,28 @@ def check_system_command(raw_query):
     elif q_low in ("предыдущий трек", "назад", "предыдущая песня"):
         commands.append(("⏮️ Предыдущий трек", "CMD:MEDIA:177", 100))
 
+    # 6. Установка и удаление программ через winget
+    install_triggers = ("установи ", "установить ", "инсталлируй ", "скачай программу ", "скачай ")
+    uninstall_triggers = ("удали ", "удалить ", "деинсталлируй ", "снеси ")
+
+    if q_low.startswith(install_triggers):
+        pattern = "^(" + "|".join(re.escape(t.strip()) for t in install_triggers) + r")\s+"
+        app_raw = re.sub(pattern, "", q, flags=re.IGNORECASE).strip()
+        if app_raw:
+            # Переводим русский сленг ("телегу" -> "telegram") через наш словарь
+            stemmed = clean_ru_word(app_raw.lower())
+            val = STEM_ALIASES.get(stemmed, app_raw)
+            app_name = val[0] if isinstance(val, list) else val
+            commands.append((f"📦 Установить программу: {app_name}", f"CMD:INSTALL:{app_name}", 100))
+
+    elif q_low.startswith(uninstall_triggers):
+        pattern = "^(" + "|".join(re.escape(t.strip()) for t in uninstall_triggers) + r")\s+"
+        app_raw = re.sub(pattern, "", q, flags=re.IGNORECASE).strip()
+        if app_raw:
+            stemmed = clean_ru_word(app_raw.lower())
+            val = STEM_ALIASES.get(stemmed, app_raw)
+            app_name = val[0] if isinstance(val, list) else val
+            commands.append((f"🗑️ Удалить программу: {app_name}", f"CMD:UNINSTALL:{app_name}", 100))
 
     return commands
 
@@ -259,9 +287,17 @@ class AssistantGUI(ctk.CTk):
         self._drag_y = 0
 
         self.title(APP_NAME)
+        try:
+            self.iconbitmap(resource_path("app_icon.ico"))
+        except Exception:
+            pass
+
         self.overrideredirect(True)
         self.attributes("-topmost", True)
         self.attributes("-alpha", 0.96)
+        self.configure(fg_color="#000001")
+        self.attributes("-transparentcolor", "#000001")
+
 
         width = 650
         height = 92
@@ -273,11 +309,13 @@ class AssistantGUI(ctk.CTk):
 
         self.main_frame = ctk.CTkFrame(
             self,
-            corner_radius=10,
+            corner_radius=12,
             border_width=1,
             border_color=THEME["border"],
-            fg_color=THEME["bg_main"]
+            fg_color=THEME["bg_main"],
+            bg_color="#000001"
         )
+
         self.main_frame.pack(fill="both", expand=True)
 
         # Строгая шапка для перетаскивания окна
@@ -370,7 +408,12 @@ class AssistantGUI(ctk.CTk):
             pystray.MenuItem("Обновить базу дисков", lambda: self.after(0, self.force_reindex)),
             pystray.MenuItem("Выход", self.quit_app)
         )
-        self.tray_icon = pystray.Icon(APP_NAME, create_tray_icon(), APP_NAME, menu)
+        try:
+            tray_img = Image.open(resource_path("tray_icon.png"))
+        except Exception:
+            tray_img = create_tray_icon()
+        self.tray_icon = pystray.Icon(APP_NAME, tray_img, APP_NAME, menu)
+
 
         threading.Thread(target=self.tray_icon.run, daemon=True).start()
 
@@ -614,10 +657,23 @@ class AssistantGUI(ctk.CTk):
             set_system_volume(int(path[8:]))
         elif path.startswith("CMD:MEDIA:"):
             send_media_key(int(path[10:]))
+        elif path.startswith("CMD:INSTALL:"):
+            pkg = path[12:]
+            subprocess.Popen(
+                ["cmd", "/k", "winget", "install", "-q", pkg, "--accept-package-agreements", "--accept-source-agreements"],
+                creationflags=subprocess.CREATE_NEW_CONSOLE
+            )
+            self.after(15000, self.force_reindex)
+        elif path.startswith("CMD:UNINSTALL:"):
+            pkg = path[14:]
+            subprocess.Popen(
+                ["cmd", "/k", "winget", "uninstall", "-q", pkg],
+                creationflags=subprocess.CREATE_NEW_CONSOLE
+            )
+            self.after(10000, self.force_reindex)
         else:
             os.startfile(path)
         self.hide_window()
-
 
 if __name__ == "__main__":
     app = AssistantGUI()
