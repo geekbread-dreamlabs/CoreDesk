@@ -19,7 +19,7 @@ from rapidfuzz import process, fuzz
 ctk.set_appearance_mode("dark")
 
 CACHE_FILE = "index_cache.json"
-APP_NAME = "CoreDesk v1.2.0" # Впиши сюда любое своё название
+APP_NAME = "CoreDesk v1.3.0" # Впиши сюда любое своё название
 def resource_path(relative_path):
     """Находит путь к иконкам и при запуске .py, и внутри собранного .exe"""
     base_path = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
@@ -36,6 +36,25 @@ THEME = {
     "item_active": "#27272f",   # Подсветка выбранного пункта
     "item_hover": "#2e2e38"     # Подсветка при наведении мыши
 }
+
+HELP_COMMANDS = [
+    ("🚀 Программы (сленг)", "телегу, дс, стим, вскод, эпик, майн, обс, фотошоп, блендер"),
+    ("🌐 Категории софта", "браузер, музыка, плеер, видео, офис, редактор, архиватор, терминал"),
+    ("📁 Папки и файлы", "папка модов, загрузки, документы, рабочий стол, скриншоты, отчет.docx"),
+    ("📦 Установка софта", "установи 7zip, скачай telegram, инсталлируй discord"),
+    ("🗑️ Удаление софта", "удали 7zip, снеси discord, деинсталлируй telegram"),
+    ("🔍 Поиск в Google", "погугли погода, гугл python, что такое..., как сделать..., где скачать..."),
+    ("🔎 Поиск в Яндексе", "яндекс курс доллара, найди в яндексе..., в яндексе..."),
+    ("▶️ Поиск на YouTube", "ютуб музыка, youtube обзор, найди видео..., видео про..."),
+    ("🔊 Громкость Windows", "громкость 35, звук 80, выключи звук, включи звук, мут"),
+    ("⏯️ Управление плеером", "пауза, плей, играй, стоп, следующий трек, дальше, предыдущий трек"),
+    ("⏻ Питание ПК", "выключи пк, перезагрузи пк, ребут, сон, спящий режим"),
+    ("⏱ Таймер выключения", "выключи пк через 30 мин, отмени выключение, отмена выключения"),
+    ("⚙️ Утилиты Windows", "диспетчер задач, настройки, параметры, проводник, калькулятор"),
+    ("🗑️ Работа с корзиной", "корзина, очисти корзину"),
+    ("🧮 Калькулятор", "256 * 16, (150 + 50) / 4 — Enter скопирует ответ в буфер"),
+    ("⌨️ Горячие клавиши", "Alt + Space (вызов), ↑ / ↓ (выбор), Enter (запуск), Esc (скрыть)")
+]
 
 
 PROGRAM_DIRS = [
@@ -283,8 +302,15 @@ class AssistantGUI(ctk.CTk):
         self.programs = []
         self.items = []
         self.current_results = []
+        self.selected_index = 0
+        self.result_buttons = []
         self._drag_x = 0
         self._drag_y = 0
+        self.current_height = 92
+        self.target_height = 92
+        self.resize_job = None
+        self.fade_job = None
+
 
         self.title(APP_NAME)
         try:
@@ -358,6 +384,20 @@ class AssistantGUI(ctk.CTk):
             command=self.force_reindex
         )
         self.refresh_btn.pack(side="right", padx=2)
+        self.help_btn = ctk.CTkButton(
+         self.header_bar,
+         text="?",
+         width=26,
+         height=22,
+         corner_radius=6,
+         font=("Segoe UI", 12, "bold"),
+         fg_color="transparent",
+         hover_color=THEME["item_hover"],
+         text_color=THEME["text_muted"],
+         command=self.show_help
+     )
+        self.help_btn.pack(side="right", padx=2)
+
 
         # Поле ввода
         self.search_var = ctk.StringVar()
@@ -376,6 +416,9 @@ class AssistantGUI(ctk.CTk):
         self.entry.pack(fill="x", padx=14, pady=(4, 4))
         self.entry.bind("<Return>", self.on_enter)
         self.entry.bind("<Escape>", lambda e: self.hide_window())
+        self.entry.bind("<Up>", self.move_selection_up)
+        self.entry.bind("<Down>", self.move_selection_down)
+
 
         self.results_frame = ctk.CTkFrame(self.main_frame, fg_color="transparent")
         self.results_frame.pack(fill="both", expand=True, padx=10, pady=(0, 8))
@@ -424,14 +467,39 @@ class AssistantGUI(ctk.CTk):
             self.hide_window()
 
     def show_window(self):
-        self.search_var.set("") # Очищаем прошлый запрос
-        self.deiconify()        # Показываем окно
+        if self.fade_job:
+            self.after_cancel(self.fade_job)
+            self.fade_job = None
+        self.search_var.set("")
+        self.current_height = 92
+        self.target_height = 92
+        self.geometry(f"650x92+{self.winfo_x()}+{self.winfo_y()}")
+        self.attributes("-alpha", 0.0)
+        self.deiconify()
         self.attributes("-topmost", True)
         self.lift()
-        self.after(50, self.entry.focus_force)
+        self._animate_fade(0.0, 0.96, on_done=lambda: self.entry.focus_force())
 
     def hide_window(self):
-        self.withdraw()         # Прячем окно в фон, не завершая программу
+        if self.fade_job:
+            self.after_cancel(self.fade_job)
+            self.fade_job = None
+        current_alpha = float(self.attributes("-alpha"))
+        self._animate_fade(current_alpha, 0.0, on_done=self.withdraw)
+
+    def _animate_fade(self, current, target, on_done=None):
+        diff = target - current
+        if abs(diff) <= 0.05:
+            self.attributes("-alpha", target)
+            self.fade_job = None
+            if on_done:
+                on_done()
+            return
+        next_alpha = current + (0.14 if diff > 0 else -0.14)
+        next_alpha = max(0.0, min(0.96, next_alpha))
+        self.attributes("-alpha", next_alpha)
+        self.fade_job = self.after(12, lambda: self._animate_fade(next_alpha, target, on_done))
+
 
     def quit_app(self, icon=None, item=None):
         keyboard.unhook_all()
@@ -598,12 +666,13 @@ class AssistantGUI(ctk.CTk):
 
         return results[:6]
 
-
-
     def on_text_change(self, *args):
         query = self.search_var.get().strip()
         for widget in self.results_frame.winfo_children():
             widget.destroy()
+
+        self.selected_index = 0
+        self.result_buttons = []
 
         if not query:
             self.current_results = []
@@ -626,21 +695,89 @@ class AssistantGUI(ctk.CTk):
                 fg_color=THEME["item_active"] if idx == 0 else "transparent",
                 hover_color=THEME["item_hover"],
                 text_color=THEME["accent"] if idx == 0 else "#d4d4d8",
-
                 command=lambda p=path: self.open_target(p)
+            )
+            btn.pack(fill="x", pady=2)
+            self.result_buttons.append(btn)
+
+    def move_selection_up(self, event):
+        if self.current_results:
+            self.selected_index = (self.selected_index - 1) % len(self.current_results)
+            self.update_selection_highlight()
+        return "break"
+
+    def move_selection_down(self, event):
+        if self.current_results:
+            self.selected_index = (self.selected_index + 1) % len(self.current_results)
+            self.update_selection_highlight()
+        return "break"
+
+    def update_selection_highlight(self):
+        for idx, btn in enumerate(self.result_buttons):
+            if idx == self.selected_index:
+                btn.configure(fg_color=THEME["item_active"], text_color=THEME["accent"])
+            else:
+                btn.configure(fg_color="transparent", text_color="#d4d4d8")
+
+    def show_help(self):
+        """Показывает полный прокручиваемый справочник всех доступных команд"""
+        self.search_var.set("")
+        for widget in self.results_frame.winfo_children():
+            widget.destroy()
+
+        self.current_results = []
+        self.result_buttons = []
+        self.resize_window(8)
+
+        scroll_box = ctk.CTkScrollableFrame(
+            self.results_frame,
+            fg_color="transparent",
+            height=320,
+            scrollbar_button_color=THEME["border"],
+            scrollbar_button_hover_color=THEME["text_muted"]
+        )
+        scroll_box.pack(fill="both", expand=True)
+
+        for title, desc in HELP_COMMANDS:
+            btn = ctk.CTkButton(
+                scroll_box,
+                text=f"  {title}  |  {desc}",
+                anchor="w",
+                font=("Segoe UI", 12),
+                height=36,
+                fg_color="transparent",
+                hover_color=THEME["item_hover"],
+                text_color="#d4d4d8",
+                command=lambda sample=desc.split(",")[0].strip(): self.search_var.set(sample)
             )
             btn.pack(fill="x", pady=2)
 
     def resize_window(self, count):
-        base_height = 70
-        new_height = base_height + (count * 42) + (8 if count > 0 else 0)
-        x = self.winfo_x()
-        y = self.winfo_y()
-        self.geometry(f"650x{new_height}+{x}+{y}")
+        base_height = 92
+        self.target_height = base_height + (count * 42) + (8 if count > 0 else 0)
+        if self.resize_job is None:
+            self._animate_resize()
+
+    def _animate_resize(self):
+        diff = self.target_height - self.current_height
+        if abs(diff) <= 1:
+            self.current_height = self.target_height
+            self.geometry(f"650x{int(self.current_height)}+{self.winfo_x()}+{self.winfo_y()}")
+            self.resize_job = None
+            return
+
+        # Плавное замедление в конце (Ease-Out)
+        step = diff * 0.35
+        if abs(step) < 1:
+            step = 1 if diff > 0 else -1
+        self.current_height += step
+        self.geometry(f"650x{int(self.current_height)}+{self.winfo_x()}+{self.winfo_y()}")
+        self.resize_job = self.after(12, self._animate_resize)
+
 
     def on_enter(self, event):
-        if self.current_results:
-            self.open_target(self.current_results[0][1])
+        if self.current_results and 0 <= self.selected_index < len(self.current_results):
+            self.open_target(self.current_results[self.selected_index][1])
 
     def open_target(self, path):
         if path.startswith("CMD:URL:"):
